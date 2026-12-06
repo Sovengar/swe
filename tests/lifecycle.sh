@@ -41,6 +41,12 @@ fi
 # config (whose hooks would otherwise run inside the throwaway repos).
 export GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat CI=true
 export HERDR_ENV=
+# The mechanism is pinned to `git` on purpose. This suite is a DIFFERENTIAL
+# against a frozen baseline that predates the mechanism seam, so it can only
+# prove the git mechanism's contract; letting auto-detection pick `but` on a
+# machine that happens to have the binary would compare two different drivers.
+# The seam itself (detection, override, fallback) is tests/mechanism.sh.
+export SWE_WORKTREE_BACKEND=git
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 
 pass=0

@@ -5,7 +5,7 @@ PREFIX  ?= $(HOME)/.local
 BINDIR  ?= $(PREFIX)/bin
 SWE     := $(CURDIR)/swe.sh
 
-TESTS   := tests/contract.sh tests/lifecycle.sh tests/change.sh tests/coverage.sh tests/publish-guards.sh
+TESTS   := tests/contract.sh tests/mechanism.sh tests/lifecycle.sh tests/change.sh tests/coverage.sh tests/publish-guards.sh
 
 .PHONY: help install uninstall test lint check
 

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# git.sh — the backend adapter. It answers "where is this branch checked out" and
-# "remove that checkout", without depending on the view backend.
+# git.sh — the READ backend adapter. It answers "where is this branch checked
+# out" and "is this a linked checkout", without depending on the view backend.
 #
-# This file is the ONLY place in the tree that knows git's own vocabulary
-# (`git worktree list`, `git worktree remove`, `wt`). Every other module — and
-# every agent, every JSON key and every failure reason — speaks
-# `workingEnvironment`, which names the RUN's isolated checkout rather than the
-# mechanism providing it. That is what makes the mechanism swappable: retiring
-# git worktrees means rewriting this file, not the pipeline.
+# This file is the only place in the tree that knows git's own vocabulary
+# (`git worktree list`, `git worktree remove`). Every other module — and every
+# agent, every JSON key and every failure reason — speaks `workingEnvironment`,
+# which names the RUN's isolated checkout rather than the mechanism providing
+# it. That is what makes the mechanism swappable: retiring git worktrees means
+# rewriting this file, not the pipeline.
+#
+# The MUTATING side (creating and removing a checkout) is not here: it is
+# keyed by mechanism and lives behind lib/we-mechanism.sh. Whatever creates the
+# checkout, it is a linked git worktree, so the probes below can look it up
+# without asking which mechanism made it.
 #
 # Two probes are deliberately separate: a detached checkout has no branch, so a
 # lookup by branch cannot see it even while it still holds a directory and
@@ -35,8 +40,8 @@ in_git_repository() {
 }
 
 # Canonical path checked out at BRANCH, empty when there is none.
-# `git worktree list --porcelain` is used on purpose: `wt list --format=json` is
-# mid-migration between two schemas and `jq select` breaks on the array form.
+# `git worktree list --porcelain` is used on purpose: the driver's own JSON list
+# is mid-migration between two schemas and `jq select` breaks on the array form.
 working_environment_for_branch() {
   local branch=$1 path=''
   while read -r line; do

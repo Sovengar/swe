@@ -2,7 +2,7 @@
 # workspace.sh — the lifecycle verbs that materialize and tear down a run's
 # working environment and its planning directory: `ensure` and `remove`.
 
-swe_source_once core.sh git.sh identity.sh view.sh
+swe_source_once core.sh git.sh identity.sh view.sh we-mechanism.sh
 
 # --- ensure -----------------------------------------------------------------
 
@@ -20,17 +20,6 @@ _run_base_name() { # <candidate>
   printf '%s' "$name"
 }
 
-# A probe answers with a ref that may carry a remote prefix: `origin/main` from
-# git and `gb-local/main` from but's local pseudo-remote. A run's base is the
-# branch, never the remote it happens to be fetched through.
-_run_base_strip_remote() { # <ref>
-  local ref=$1
-  case $ref in
-    */*) printf '%s' "${ref#*/}" ;;
-    *)   printf '%s' "$ref" ;;
-  esac
-}
-
 # A name this run may report as its base. `gitbutler/workspace` is GitButler's
 # synthetic merge branch, not a base: recording it cuts every worktree from the
 # workspace instead of from the branch the run integrates into. `HEAD` and the
@@ -38,27 +27,6 @@ _run_base_strip_remote() { # <ref>
 _run_base_usable() { # <name>
   local name=$1
   [[ -n $name && $name != HEAD && $name != gitbutler/workspace ]]
-}
-
-# The GitButler target when but can answer for this repository. `but config
-# target` prints a human block, not a bare ref, so take the first line that
-# looks like a branch (a URL, a label with spaces or a colon is not one) and
-# strip the remote it is spelled with. Any failure — but missing, not a
-# workspace, config unreadable — prints nothing and is the caller's cue to fall
-# through; no probe here may fail the run.
-_but_target_branch() {
-  command -v but >/dev/null 2>&1 || return 1
-  local out='' line=''
-  out=$(but config target 2>/dev/null) || return 1
-  while IFS= read -r line; do
-    line=${line#"${line%%[![:space:]]*}"}
-    line=${line%"${line##*[![:space:]]}"}
-    [[ -n $line ]] || continue
-    [[ $line =~ ^[A-Za-z0-9._/-]+$ ]] || continue
-    _run_base_strip_remote "$line"
-    return 0
-  done <<< "$out"
-  return 1
 }
 
 # Resolve the run's integration base, first hit wins:
@@ -153,7 +121,10 @@ cmd_ensure() {
   fi
 
   need git
-  need wt
+  # Which driver this run drives is the seam's answer, so the toolchain check is
+  # the seam's too: demanding `wt` under the but mechanism would refuse a run the
+  # mechanism can perfectly well make (and the reverse).
+  _we_require_toolchain
 
   # The base this run integrates into is resolved ONCE, here, and captured
   # BEFORE the working environment exists: creating it may move this checkout
@@ -184,38 +155,37 @@ cmd_ensure() {
   fi
 
   if [[ -z $we ]]; then
-    we=$(working_environment_for_branch "$branch" || true)
+    we=$(we_for_branch "$branch" || true)
     [[ -n $we ]] && reused=true
   fi
 
   if [[ -z $we ]]; then
-    # One command covers both cases: the backend creates the working environment
-    # for an existing ref and creates the branch when it does not exist yet.
-    # --no-cd keeps it from changing directory (a subagent shell could not act on
-    # a cd); --yes is what actually makes it headless: project hooks (pre-start,
-    # post-start) otherwise prompt for approval and fail without a TTY.
+    # HOW the checkout is made belongs to the mechanism seam; this verb only
+    # says WHICH branch and WHICH base. The new branch is cut from the RESOLVED
+    # base, never from the caller's current HEAD: in a GitButler workspace HEAD
+    # is `gitbutler/workspace`, the synthetic merge branch, and branching from it
+    # would fold the workspace into every run. Caller-pinned `--base` still wins.
     #
-    # The new branch is cut from the RESOLVED base, never from the caller's
-    # current HEAD: in a GitButler workspace HEAD is `gitbutler/workspace`, the
-    # synthetic merge branch, and branching from it would fold the workspace
-    # into every run. Caller-pinned `--base` still wins.
-    #
-    # GitButler limit: `but commit` is not supported inside a linked worktree.
-    # A run working in this worktree commits with git THERE — and `but setup`
-    # must never run in a linked worktree; the but workspace belongs to the
-    # primary checkout.
+    # GitButler since 0.23 supports linked worktrees: a run working in this one
+    # commits with `but commit` (a bare form commits to the worktree's branch),
+    # and `but status` shows it as its own lane. `but setup` must never run
+    # anywhere: it is a no-op since the same release.
     local creation_base=$base
     [[ -n $creation_base ]] || creation_base=$resolved_base
-    local out rc=0
-    if git show-ref --verify --quiet "refs/heads/$branch"; then
-      out=$(wt --yes switch "$branch" --no-cd --format=json 2>/dev/null | head -n1) || rc=$?
-    else
-      local -a args=(--yes switch --create "$branch" --no-cd --format=json)
-      [[ -n $creation_base ]] && args+=(--base "$creation_base")
-      out=$(wt "${args[@]}" 2>/dev/null | head -n1) || rc=$?
-    fi
-    [[ $rc -eq 0 ]] || fail "working_environment_create_failed"
-    we=$(printf '%s' "$out" | jq -r '.path // empty' 2>/dev/null) || we=''
+    # The seam prints the path on stdout and records a fallback in
+    # WE_CREATE_WARNING, so the call must NOT run in a command substitution —
+    # that subshell would swallow the warning. Stdout goes to a file instead.
+    local create_out='' create_rc=0
+    create_out=$(mktemp)
+    we_create "$branch" "$creation_base" >"$create_out" 2>/dev/null || create_rc=$?
+    we=$(head -n1 "$create_out" 2>/dev/null) || we=''
+    rm -f "$create_out"
+    [[ -n $WE_CREATE_WARNING ]] && warn+=("$WE_CREATE_WARNING")
+    case $create_rc in
+      0) ;;
+      2) fail "working_environment_create_returned_no_path" ;;
+      *) fail "working_environment_create_failed" ;;
+    esac
     [[ -n $we ]] || fail "working_environment_create_returned_no_path"
   fi
 
@@ -325,11 +295,11 @@ cmd_ensure() {
 
 # --- remove -----------------------------------------------------------------
 
-# NOTE: `wt remove` is unsafe outside a TTY. It never prompts and never refuses,
-# so the guards below are the only thing standing between a stray call and
-# destroyed work. Verified: a branch with an unmerged commit was removed
-# non-interactively with no warning. --foreground is what makes worktrunk ask,
-# and that needs a real terminal, which a subagent does not have.
+# NOTE: the removal the mechanism runs is unsafe outside a TTY. It never
+# prompts and never refuses, so the guards below are the only thing standing
+# between a stray call and destroyed work. Verified: a branch with an unmerged
+# commit was removed non-interactively with no warning. Asking the driver to
+# confirm needs a real terminal, which a subagent does not have.
 cmd_remove() {
   local branch='' working_env='' base='' force=false force_delete=false
   while [[ $# -gt 0 ]]; do
@@ -346,12 +316,12 @@ cmd_remove() {
 
   [[ -n $branch ]] || fail "missing_--branch"
   need git
-  need wt
+  _we_require_toolchain
 
   in_git_repository || fail "not_a_git_repository"
 
   # The branch must look like a real ref; anything else could target a remote
-  # ref or be interpreted by worktrunk as a shortcut (pr:N, mr:N, ^, -).
+  # ref or be interpreted by the driver as a shortcut (pr:N, mr:N, ^, -).
   [[ $branch =~ ^[a-z]+/[a-z0-9]+(-[a-z0-9]+)*$ ]] \
     || fail "invalid_branch_$branch"
   # And it must exist as a local branch. Without this, `origin/main` passes the
@@ -360,7 +330,7 @@ cmd_remove() {
   git show-ref --verify --quiet "refs/heads/$branch" \
     || fail "branch_not_found" "$(jq -nc --arg b "$branch" '{branch: $b}')"
 
-  [[ -n $working_env ]] || working_env=$(working_environment_for_branch "$branch" || true)
+  [[ -n $working_env ]] || working_env=$(we_for_branch "$branch" || true)
   if [[ -z $working_env ]]; then
     # Goal state is "no working environment for this branch", so nothing to do is
     # success. Detached checkouts are the exception worth reporting: they are
@@ -382,10 +352,9 @@ cmd_remove() {
          "$(jq -nc --arg w "$working_env" '{workingEnvironment: $w}')"
 
   # The path about to be deleted has to be the one holding the branch. A path on
-  # another branch, or detached, is not this command's to remove: `wt remove
-  # <branch>` would act on a DIFFERENT working environment and leave this one
-  # standing, while the git fallback would delete a directory no branch points
-  # at. Refuse before touching anything instead of half-doing it.
+  # another branch, or detached, is not this command's to remove: the mechanism
+  # would act on a DIFFERENT working environment and leave this one standing.
+  # Refuse before touching anything instead of half-doing it.
   local head_ref
   head_ref=$(git -C "$working_env" symbolic-ref --quiet --short HEAD 2>/dev/null) || head_ref=''
   [[ $head_ref == "$branch" ]] \
@@ -424,13 +393,13 @@ cmd_remove() {
               hint: "relocate the session out of the working environment first, verify with location --expect, then call remove again"}')" ;;
   esac
 
-  local -a args=(--yes remove --no-delete-branch "$branch")
   local use_git_fallback=false
 
-  # Guard 1: uncommitted or untracked work. -f is worktrunk's override.
+  # Guard 1: uncommitted or untracked work. The force the mechanism needs is the
+  # seam's business; here --force is what decides that the removal may happen at
+  # all, and that decision is not something a driver gets to second-guess.
   if [[ -n $(git -C "$working_env" status --porcelain 2>/dev/null) ]]; then
     if [[ $force == true ]]; then
-      args+=(-f)
       warn+=("forced_past_dirty_working_environment")
     else
       fail "dirty_working_environment" \
@@ -449,9 +418,10 @@ cmd_remove() {
     ahead=$(git -C "$working_env" rev-list --count "$base..$branch" 2>/dev/null) || ahead=0
     if [[ ${ahead:-0} -gt 0 ]]; then
       if [[ $force_delete == true ]]; then
-        # worktrunk refuses -D together with --no-delete-branch, and the branch
-        # must survive for the closer's own `git branch -D`. So the working
-        # environment goes through git directly, which skips any worktrunk hook.
+        # The git mechanism refuses -D together with --no-delete-branch, and the
+        # branch must survive for the closer's own `git branch -D`. So the
+        # working environment goes through git directly, which skips any hook the
+        # driver would otherwise run.
         use_git_fallback=true
         warn+=("forced_past_unmerged_commits_ahead_$ahead")
         warn+=("removed_with_git_worktrunk_remove_hooks_skipped")
@@ -483,7 +453,9 @@ cmd_remove() {
       || fail "working_environment_remove_failed" \
            "$(jq -nc --arg w "$working_env" '{workingEnvironment: $w}')"
   else
-    wt "${args[@]}" >/dev/null 2>&1 \
+    # The mechanism that owns the path is the one asked to remove it; it is
+    # idempotent and reports failure only while the path survives.
+    we_remove "$working_env" \
       || fail "working_environment_remove_rejected" "$(jq -nc --arg b "$branch" '{branch: $b}')"
   fi
 

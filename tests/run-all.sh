@@ -14,7 +14,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 rc=0
-for suite in contract.sh lifecycle.sh change.sh coverage.sh publish-guards.sh; do
+for suite in contract.sh mechanism.sh lifecycle.sh change.sh coverage.sh publish-guards.sh; do
   out=$(bash "$HERE/$suite" 2>&1)
   status=$?
   printf '%s\n' "$out" | sed 's/^/    /'
