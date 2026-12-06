@@ -45,6 +45,7 @@ swe remove --branch <branch> [--working-environment <path>]
 swe close --view <view_id>
 
 swe how-to-test
+swe coverage [--spec <path>] [--format markdown|json]
 swe mutation-scope [--base <ref>]
 swe await-verification [--watch] [--timeout <seconds>]
 swe change-status

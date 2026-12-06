@@ -7,6 +7,7 @@
 # dispatch (shape-change-history plan|apply) is resolved inside the owning module,
 # never as extra rows here.
 how-to-test	change/how-to-test.sh	cmd_how_to_test
+coverage	change/coverage.sh	cmd_coverage
 mutation-scope	change/mutation-scope.sh	cmd_mutation_scope
 await-verification	change/await-verification.sh	cmd_await_verification
 change-status	change/change-status.sh	cmd_change_status

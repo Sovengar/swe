@@ -8,6 +8,7 @@ change_usage() {
   cat >&2 <<'EOF'
 Usage:
   swe how-to-test
+  swe coverage [--spec <path>] [--format markdown|json]
   swe mutation-scope [--base <ref>]
   swe await-verification [--watch] [--timeout <seconds>]
   swe change-status
