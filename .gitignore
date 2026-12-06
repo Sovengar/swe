@@ -16,6 +16,9 @@ Thumbs.db
 /tmp/
 /scratch/
 
+# Review tool state, written by the local review TUI session.
+/.review/
+
 # Never commit a local override or a credentials file. An example may be
 # committed on purpose, so it is un-ignored explicitly.
 .env
