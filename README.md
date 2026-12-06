@@ -106,6 +106,12 @@ The suites build throwaway repositories under a temporary `HOME` and need
 `tests/baseline/swe-workspace-manager.sh` is the differential baseline the
 contract suite compares against.
 
+That frozen baseline received a two-line wt-parse repair (it now reads the whole
+`--format=json` document instead of its first line, because wt >= 0.8x
+pretty-prints it). It changes no baseline behaviour, wording or shape, and it
+does not make the baseline a copy of the facade: it stays the independent
+historical reference the differential needs.
+
 ## Requirements
 
 - `bash` 5

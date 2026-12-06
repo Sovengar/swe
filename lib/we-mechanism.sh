@@ -112,14 +112,17 @@ WE_CREATE_WARNING=''
 # shell could not act on a cd); --yes is what makes it headless: project hooks
 # (pre-start, post-start) otherwise prompt for approval and fail without a TTY.
 # Prints the path, returns 1 when the tool refused and 2 when it named no path.
+#
+# No `head -n1` on the payload: wt prints --format=json PRETTY-printed, so the
+# whole document is what jq has to read (a first line would be a lone brace).
 _we_git_create() { # <branch> <base>
   local branch=$1 base=${2:-} out='' rc=0
   if git show-ref --verify --quiet "refs/heads/$branch"; then
-    out=$(wt --yes switch "$branch" --no-cd --format=json 2>/dev/null | head -n1) || rc=$?
+    out=$(wt --yes switch "$branch" --no-cd --format=json 2>/dev/null) || rc=$?
   else
     local -a args=(--yes switch --create "$branch" --no-cd --format=json)
     [[ -n $base ]] && args+=(--base "$base")
-    out=$(wt "${args[@]}" 2>/dev/null | head -n1) || rc=$?
+    out=$(wt "${args[@]}" 2>/dev/null) || rc=$?
   fi
   [[ $rc -eq 0 ]] || return 1
   local path=''
@@ -141,8 +144,8 @@ _we_but_create() { # <branch> <base>
     args+=(-A "$base")
   fi
   args+=(--json)
-  # No `head -n1` here: but prints the payload PRETTY-printed, so the whole
-  # document is what jq has to read (a first line would be a lone brace).
+  # No `head -n1` here either: like wt, but prints the payload PRETTY-printed,
+  # so the whole document is what jq has to read (a first line would be a brace).
   out=$(but "${args[@]}" 2>/dev/null) || rc=$?
   [[ $rc -eq 0 ]] || return 1
   local path=''

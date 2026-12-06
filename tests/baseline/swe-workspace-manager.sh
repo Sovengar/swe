@@ -400,13 +400,18 @@ cmd_ensure() {
     # keeps it from changing directory (a subagent shell could not act on a cd);
     # --yes is what actually makes it headless: project hooks (pre-start,
     # post-start) otherwise prompt for approval and fail without a TTY.
+    #
+    # The wt payload is PRETTY-printed (wt >= 0.8x), so this reference has to
+    # read the whole document, not its first line. That is a two-line parse
+    # repair, not a regeneration: no baseline behaviour, wording or shape
+    # changed with it, so it is still the frozen historical reference.
     local out rc=0
     if git show-ref --verify --quiet "refs/heads/$branch"; then
-      out=$(wt --yes switch "$branch" --no-cd --format=json 2>/dev/null | head -n1) || rc=$?
+      out=$(wt --yes switch "$branch" --no-cd --format=json 2>/dev/null) || rc=$?
     else
       local -a args=(--yes switch --create "$branch" --no-cd --format=json)
       [[ -n $base ]] && args+=(--base "$base")
-      out=$(wt "${args[@]}" 2>/dev/null | head -n1) || rc=$?
+      out=$(wt "${args[@]}" 2>/dev/null) || rc=$?
     fi
     [[ $rc -eq 0 ]] || fail "worktree_create_failed"
     wt=$(printf '%s' "$out" | jq -r '.path // empty' 2>/dev/null) || wt=''
